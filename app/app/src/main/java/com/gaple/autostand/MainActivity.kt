@@ -56,8 +56,8 @@ import kotlin.math.abs
 private const val PREFS_NAME = "gaple_autostand_prefs"
 private const val KEY_MIN_ENEMIES = "min_enemies"
 private const val KEY_CONFIRM_DELAY_MS = "confirm_delay_ms"
-private const val KEY_COIN_X = "coin_x"
-private const val KEY_COIN_Y = "coin_y"
+private const val KEY_COIN_X = "coin_x_v2"
+private const val KEY_COIN_Y = "coin_y_v2"
 
 private const val ACTION_START = "com.gaple.autostand.ACTION_START"
 private const val ACTION_STOP = "com.gaple.autostand.ACTION_STOP"
@@ -213,7 +213,7 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(root)
 
         val title = TextView(this).apply {
-            text = "Gaple Auto Stand v1.1"
+            text = "Gaple Auto Stand v1.2"
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#F8FAFC"))
@@ -717,6 +717,9 @@ class AutoStandScreenService : Service() {
         }
         val portraitW = minOf(realScreenW, realScreenH)
         val portraitH = maxOf(realScreenW, realScreenH)
+        // Gaple PKV selalu portrait: kunci koordinat tap ke orientasi portrait
+        realScreenW = portraitW
+        realScreenH = portraitH
         val scale = if (portraitW > 720) 720f / portraitW.toFloat() else 1f
         captureW = ((portraitW * scale).toInt() / 2) * 2
         captureH = ((portraitH * scale).toInt() / 2) * 2
@@ -797,8 +800,9 @@ class AutoStandScreenService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt(KEY_COIN_X, (realScreenW - dp(72)).coerceAtLeast(dp(12)))
-            y = prefs.getInt(KEY_COIN_Y, dp(130))
+            // Default di bar hitam tengah atas agar tidak pernah menutupi kursi musuh
+            x = prefs.getInt(KEY_COIN_X, ((realScreenW - dp(58)) / 2).coerceAtLeast(dp(12)))
+            y = prefs.getInt(KEY_COIN_Y, dp(10))
         }
 
         var downRawX = 0f
@@ -825,7 +829,7 @@ class AutoStandScreenService : Service() {
                     }
                     if (moved) {
                         params.x = (startX + dx).coerceIn(0, (realScreenW - dp(40)).coerceAtLeast(0))
-                        params.y = (startY + dy).coerceIn(dp(24), (realScreenH - dp(40)).coerceAtLeast(dp(24)))
+                        params.y = (startY + dy).coerceIn(dp(4), (realScreenH - dp(40)).coerceAtLeast(dp(4)))
                         try {
                             wm.updateViewLayout(view, params)
                         } catch (_: Exception) {
@@ -881,6 +885,11 @@ class AutoStandScreenService : Service() {
                 "#E6BE123C",
                 "#FDA4AF",
                 "STAND!\n${enemies}M"
+            )
+            enemies >= minEnemies -> Triple(
+                "#E6C2410C",
+                "#FDBA74",
+                "WAIT\n${enemies}M"
             )
             enemies >= 1 -> Triple(
                 "#E6B45309",
@@ -969,7 +978,7 @@ class AutoStandScreenService : Service() {
     }
 
     private fun isBlueCircleRgb(r: Int, g: Int, b: Int): Boolean {
-        return b > 135 && (b - r) > 70 && (b - g) > 25
+        return b > 125 && (b - r) > 60 && (b - g) > 20
     }
 
     private fun analyzeGapleBuffer(
@@ -1085,8 +1094,8 @@ class AutoStandScreenService : Service() {
         val btnY0 = (botFelt + feltH * 0.08f).toInt().coerceIn(0, h - 1)
         val btnY1 = (h * 0.99f).toInt().coerceIn(btnY0 + 1, h - 1)
 
-        val standX0 = (w * 0.34f).toInt().coerceIn(0, w - 1)
-        val standX1 = (w * 0.46f).toInt().coerceIn(standX0 + 1, w - 1)
+        val standX0 = (w * 0.33f).toInt().coerceIn(0, w - 1)
+        val standX1 = (w * 0.47f).toInt().coerceIn(standX0 + 1, w - 1)
         var blueHits = 0
         var blueYSum = 0L
 
@@ -1124,21 +1133,36 @@ class AutoStandScreenService : Service() {
         val tapY = if (blueHits > 0) (blueYSum.toFloat() / blueHits.toFloat()) else h * 0.89f
 
         if (standVisible) {
-            // Pastikan badan tombol STAND berwarna putih/abu-abu terang netral (bukan banner berwarna)
-            val checkX = (w * 0.52f).toInt().coerceIn(0, w - 1)
-            val checkY = tapY.toInt().coerceIn(0, h - 1)
-            val off = basePos + checkY * rowStride + checkX * pixelStride
-            if (off < 0 || off + 2 >= bufLimit) {
-                standVisible = false
-            } else {
-                val r = buf.get(off).toInt() and 0xFF
-                val g = buf.get(off + 1).toInt() and 0xFF
-                val b = buf.get(off + 2).toInt() and 0xFF
-                val brightness = (r + g + b) / 3
-                val chroma = maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))
-                if (brightness < 140 || chroma > 45) {
-                    standVisible = false
+            // Cek area badan tombol STAND (bukan 1 titik agar tidak terkena garis huruf S-T-A-N-D)
+            val bodyX0 = (w * 0.45f).toInt().coerceIn(0, w - 1)
+            val bodyX1 = (w * 0.61f).toInt().coerceIn(bodyX0 + 1, w - 1)
+            val bodyHalfH = maxOf(2, step * 3)
+            val bodyY0 = (tapY.toInt() - bodyHalfH).coerceIn(0, h - 1)
+            val bodyY1 = (tapY.toInt() + bodyHalfH).coerceIn(bodyY0, h - 1)
+            var bodyTotal = 0
+            var bodyBrightNeutral = 0
+            var bodyY = bodyY0
+            while (bodyY <= bodyY1) {
+                var bodyX = bodyX0
+                while (bodyX <= bodyX1) {
+                    val off = basePos + bodyY * rowStride + bodyX * pixelStride
+                    if (off >= 0 && off + 2 < bufLimit) {
+                        val r = buf.get(off).toInt() and 0xFF
+                        val g = buf.get(off + 1).toInt() and 0xFF
+                        val b = buf.get(off + 2).toInt() and 0xFF
+                        val brightness = (r + g + b) / 3
+                        val chroma = maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))
+                        bodyTotal++
+                        if (brightness >= 145 && chroma <= 60) {
+                            bodyBrightNeutral++
+                        }
+                    }
+                    bodyX += step
                 }
+                bodyY += step
+            }
+            if (bodyTotal == 0 || (bodyBrightNeutral.toFloat() / bodyTotal.toFloat()) < 0.40f) {
+                standVisible = false
             }
         }
 
