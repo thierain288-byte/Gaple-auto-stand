@@ -55,7 +55,7 @@ import kotlin.math.abs
 
 private const val PREFS_NAME = "gaple_autostand_prefs"
 private const val KEY_MIN_ENEMIES = "min_enemies"
-private const val KEY_CONFIRM_DELAY_MS = "confirm_delay_ms"
+private const val KEY_CONFIRM_DELAY_MS = "confirm_delay_ms_v13"
 private const val KEY_COIN_X = "coin_x_v2"
 private const val KEY_COIN_Y = "coin_y_v2"
 
@@ -67,17 +67,19 @@ private const val ACTION_CONFIG_CHANGED = "com.gaple.autostand.ACTION_CONFIG_CHA
 private const val EXTRA_RESULT_CODE = "result_code"
 private const val EXTRA_RESULT_DATA = "result_data"
 
-private const val STAND_COOLDOWN_MS = 1200L
-private const val TAP_DURATION_MS = 70L
+private const val STAND_COOLDOWN_MS = 280L
+private const val TAP_DURATION_MS = 50L
 
 private fun pollIntervalForDelay(confirmDelayMs: Long): Long = when {
-    confirmDelayMs <= 250L -> 110L
-    confirmDelayMs <= 500L -> 150L
-    confirmDelayMs <= 1000L -> 200L
-    else -> 250L
+    confirmDelayMs <= 100L -> 60L
+    confirmDelayMs <= 250L -> 70L
+    confirmDelayMs <= 500L -> 110L
+    confirmDelayMs <= 1000L -> 160L
+    else -> 220L
 }
 
 private fun requiredHitsForDelay(confirmDelayMs: Long): Int = when {
+    confirmDelayMs <= 100L -> 1
     confirmDelayMs <= 250L -> 2
     confirmDelayMs <= 500L -> 3
     confirmDelayMs <= 1000L -> 4
@@ -132,7 +134,7 @@ class AutoStandTapService : AccessibilityService() {
 
         fun isConnected(): Boolean = instance != null
 
-        fun tap(x: Float, y: Float, durationMs: Long = 110L): Boolean {
+        fun tap(x: Float, y: Float, durationMs: Long = TAP_DURATION_MS): Boolean {
             val svc = instance ?: return false
             val path = Path().apply {
                 moveTo(x, y)
@@ -199,7 +201,7 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedMinEnemies = prefs.getInt(KEY_MIN_ENEMIES, 2).coerceIn(1, 3)
-        val savedDelayMs = prefs.getLong(KEY_CONFIRM_DELAY_MS, 200L)
+        val savedDelayMs = prefs.getLong(KEY_CONFIRM_DELAY_MS, 60L)
 
         val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
 
@@ -213,7 +215,7 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(root)
 
         val title = TextView(this).apply {
-            text = "Gaple Auto Stand v1.2"
+            text = "Gaple Auto Stand v1.3 Turbo"
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#F8FAFC"))
@@ -267,15 +269,18 @@ class MainActivity : AppCompatActivity() {
         delayGroup = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
         }
-        val rbKilat = makeRadio(200, "Kilat (~0.2 dtk · 2× cek · Rekomendasi)")
-        val rbFast = makeRadio(400, "Instan (~0.4 dtk · 3× cek)")
-        val rbSafe = makeRadio(800, "Aman (~0.8 dtk · 4× cek)")
-        val rbRelax = makeRadio(1500, "Santai (~1.5 dtk · 6× cek)")
+        val rbTurbo = makeRadio(60, "Turbo (~0.06 dtk · 1× cek · Paling Cepat · Rekomendasi)")
+        val rbKilat = makeRadio(200, "Kilat (~0.14 dtk · 2× cek)")
+        val rbFast = makeRadio(400, "Instan (~0.33 dtk · 3× cek)")
+        val rbSafe = makeRadio(800, "Aman (~0.64 dtk · 4× cek)")
+        val rbRelax = makeRadio(1500, "Santai (~1.3 dtk · 6× cek)")
+        delayGroup.addView(rbTurbo)
         delayGroup.addView(rbKilat)
         delayGroup.addView(rbFast)
         delayGroup.addView(rbSafe)
         delayGroup.addView(rbRelax)
         val initialDelayId = when {
+            savedDelayMs <= 100L -> 60
             savedDelayMs <= 250L -> 200
             savedDelayMs <= 500L -> 400
             savedDelayMs >= 1200L -> 1500
@@ -284,6 +289,7 @@ class MainActivity : AppCompatActivity() {
         delayGroup.check(initialDelayId)
         delayGroup.setOnCheckedChangeListener { _, checkedId ->
             val ms = when (checkedId) {
+                60 -> 60L
                 200 -> 200L
                 400 -> 400L
                 1500 -> 1500L
@@ -354,9 +360,10 @@ class MainActivity : AppCompatActivity() {
 
         val infoNote = TextView(this).apply {
             text = "Tips pakai:\n" +
-                "• Mode Kilat memindai layar tiap 0.11 dtk + verifikasi dobel koridor meja & posisi kursi agar cepat sekaligus akurat.\n" +
+                "• Mode Turbo memindai tiap 0.06 dtk & langsung tekan STAND (1× cek) + coba ulang tiap 0.28 dtk.\n" +
+                "• Jika terasa terlalu sensitif, pindah ke Kilat (~0.14 dtk · 2× cek) tanpa perlu build ulang.\n" +
                 "• Bulatan melayang bisa digeser. Ketuk bulatan untuk Pause (OFF) / Aktif (ON).\n" +
-                "• Arti bulatan: 0M = duduk sendiri, 1M = 1 musuh (tetap main), 2M/3M = auto STAND.\n" +
+                "• Warna bulatan: Hijau 0M = sendiri, Kuning 1M = 1 musuh, Merah STAND! = langsung keluar, Oranye WAIT = ronde sudah jalan (tombol STAND disembunyikan PKV).\n" +
                 "• Android 13+: jika Aksesibilitas terkunci ('Pengaturan terbatas'), buka Info Aplikasi -> titik 3 kanan atas -> Izinkan pengaturan terbatas."
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
@@ -531,11 +538,12 @@ class AutoStandScreenService : Service() {
     private var captureH = 1600
 
     private var minEnemies = 2
-    private var confirmDelayMs = 200L
+    private var confirmDelayMs = 60L
 
     private var hitStreak = 0
     private var lastSeatMask = 0
     private var lastStandTapAt = 0L
+    private var lastStandToastAt = 0L
     private var isProcessing = false
     private var isStopping = false
     private var pollScheduled = false
@@ -630,7 +638,7 @@ class AutoStandScreenService : Service() {
     private fun loadConfig() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         minEnemies = prefs.getInt(KEY_MIN_ENEMIES, 2).coerceIn(1, 3)
-        confirmDelayMs = prefs.getLong(KEY_CONFIRM_DELAY_MS, 200L).coerceIn(150L, 3000L)
+        confirmDelayMs = prefs.getLong(KEY_CONFIRM_DELAY_MS, 60L).coerceIn(50L, 3000L)
     }
 
     private fun startForegroundWithType() {
@@ -1083,7 +1091,7 @@ class AutoStandScreenService : Service() {
                 val nonFeltRatio = nonFelt.toFloat() / total.toFloat()
                 val darkRatio = dark.toFloat() / total.toFloat()
                 // Rentang atas 0.88 mencegah flash layar penuh/popup dianggap kursi musuh
-                if (nonFeltRatio in 0.18f..0.88f && darkRatio >= 0.06f) {
+                if (nonFeltRatio in 0.16f..0.90f && darkRatio >= 0.045f) {
                     occupied++
                     seatMask = seatMask or (1 shl seatIdx)
                 }
@@ -1213,19 +1221,25 @@ class AutoStandScreenService : Service() {
                     lastSeatMask = 0
                     triggered = true
                     AutoStandState.totalStands++
-                    Toast.makeText(
-                        this,
-                        "Auto Stand! (${res.enemies} musuh)",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (now - lastStandToastAt >= 1200L) {
+                        lastStandToastAt = now
+                        Toast.makeText(
+                            this,
+                            "Auto Stand! (${res.enemies} musuh)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 } else {
                     hitStreak = 0
                     lastSeatMask = 0
-                    Toast.makeText(
-                        this,
-                        "Gagal tap STAND — cek izin Aksesibilitas",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (now - lastStandToastAt >= 2000L) {
+                        lastStandToastAt = now
+                        Toast.makeText(
+                            this,
+                            "Gagal tap STAND — cek izin Aksesibilitas",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         }
